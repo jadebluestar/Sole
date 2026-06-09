@@ -1,12 +1,13 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLang } from '@/contexts/LanguageContext';
+import { useAuth } from '@/contexts/AuthContext';
 import AppHeader from '@/components/sole/AppHeader';
 import BottomNav from '@/components/sole/BottomNav';
 import SoleAssistant from '@/components/sole/SoleAssistant';
 import GradeBadge from '@/components/sole/GradeBadge';
 import ZoneBar from '@/components/sole/ZoneBar';
-import { DEMO_SCANS } from '@/lib/mockData';
+import { useUploadScan } from '@/hooks/useData';
 import { Camera, RotateCcw, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -16,14 +17,13 @@ const Scan: React.FC = () => {
   const [step, setStep] = useState<ScanStep>('camera');
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [showProbs, setShowProbs] = useState(false);
+  const [scanResult, setScanResult] = useState<any>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const navigate = useNavigate();
   const { t } = useLang();
-
-  // Mock scan result derived from last demo scan data
-  const mockResult = DEMO_SCANS[DEMO_SCANS.length - 1];
-  const prevScan = DEMO_SCANS[DEMO_SCANS.length - 2];
+  const { patient } = useAuth();
+  const uploadScan = useUploadScan();
 
   const startCamera = useCallback(async () => {
     try {
@@ -31,8 +31,8 @@ const Scan: React.FC = () => {
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
-    } catch {
-      // Fallback: use a placeholder
+    } catch (err) {
+      console.log('Camera not available, using fallback mode');
     }
   }, []);
 
@@ -54,15 +54,32 @@ const Scan: React.FC = () => {
       setCapturedImage(canvasRef.current.toDataURL('image/jpeg'));
       (videoRef.current.srcObject as MediaStream)?.getTracks().forEach(t => t.stop());
     } else {
-      // If camera not available, use placeholder
-      setCapturedImage('placeholder');
+      // Fallback: create a placeholder image
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#f5f5f5';
+        ctx.fillRect(0, 0, 320, 240);
+      }
+      setCapturedImage(canvas.toDataURL('image/jpeg'));
     }
     setStep('preview');
   };
 
-  const analyse = () => {
+  const analyse = async () => {
+    if (!capturedImage) return;
+    
     setStep('processing');
-    setTimeout(() => setStep('results'), 2500);
+    try {
+      const result = await uploadScan.mutateAsync(capturedImage);
+      setScanResult(result);
+      setStep('results');
+    } catch (error: any) {
+      toast.error(error.message || t('analysis_failed'));
+      setStep('preview');
+    }
   };
 
   const saveScan = () => {
@@ -70,7 +87,7 @@ const Scan: React.FC = () => {
     navigate('/dashboard');
   };
 
-  const recs = mockResult.recommendations;
+  const recs = scanResult?.recommendations || [];
   const gradeColors = ['border-grade-safe', 'border-grade-watch', 'border-grade-danger', 'border-grade-critical'];
 
   return (
@@ -104,18 +121,17 @@ const Scan: React.FC = () => {
       {step === 'preview' && (
         <div className="max-w-lg mx-auto px-4 py-6 space-y-4 animate-fade-in">
           <div className="bg-foreground/5 rounded-card overflow-hidden aspect-[3/4] flex items-center justify-center">
-            {capturedImage === 'placeholder' ? (
-              <div className="text-center p-8">
-                <Camera size={48} className="mx-auto text-text-muted mb-2" />
-                <p className="text-sm text-text-muted">Camera preview (camera not available in this environment)</p>
-              </div>
+            {capturedImage ? (
+              <img src={capturedImage} alt="Captured foot" className="w-full h-full object-cover" />
             ) : (
-              <img src={capturedImage!} alt="Captured foot" className="w-full h-full object-cover" />
+              <Camera size={48} className="text-text-muted" />
             )}
           </div>
           <div className="flex gap-3">
             <button onClick={() => setStep('camera')} className="flex-1 py-2.5 rounded-lg border border-border text-foreground font-medium">{t('retake')}</button>
-            <button onClick={analyse} className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold">{t('analyse')}</button>
+            <button onClick={analyse} disabled={uploadScan.isPending} className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold disabled:opacity-50">
+              {uploadScan.isPending ? t('analysing') : t('analyse')}
+            </button>
           </div>
         </div>
       )}
@@ -123,10 +139,10 @@ const Scan: React.FC = () => {
       {step === 'processing' && (
         <div className="max-w-lg mx-auto px-4 py-6 animate-fade-in">
           <div className="relative bg-foreground/5 rounded-card overflow-hidden aspect-[3/4] flex items-center justify-center">
-            {capturedImage === 'placeholder' ? (
-              <Camera size={48} className="text-text-muted" />
+            {capturedImage ? (
+              <img src={capturedImage} alt="Scanning" className="w-full h-full object-cover" />
             ) : (
-              <img src={capturedImage!} alt="Scanning" className="w-full h-full object-cover" />
+              <Camera size={48} className="text-text-muted" />
             )}
             {/* Scan line */}
             <div className="absolute left-0 right-0 h-0.5 bg-primary shadow-[0_0_12px_hsl(var(--primary))] animate-scan-line" />
@@ -138,35 +154,32 @@ const Scan: React.FC = () => {
         </div>
       )}
 
-      {step === 'results' && (
+      {step === 'results' && scanResult && (
         <div className="max-w-lg mx-auto px-4 py-4 space-y-4 animate-fade-in">
           {/* Heatmap placeholder */}
           <div className="relative bg-foreground/5 rounded-card overflow-hidden aspect-[3/4] flex items-center justify-center">
-            {capturedImage === 'placeholder' ? (
-              <div className="relative w-full h-full flex items-center justify-center">
-                <Camera size={48} className="text-text-muted" />
-                <div className="absolute inset-0 bg-gradient-to-b from-grade-safe/20 via-grade-watch/30 to-grade-danger/40 rounded-card" />
-              </div>
-            ) : (
+            {capturedImage ? (
               <>
-                <img src={capturedImage!} alt="Result" className="w-full h-full object-cover" />
+                <img src={capturedImage} alt="Result" className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-b from-grade-safe/20 via-grade-watch/30 to-grade-danger/40 rounded-card" />
               </>
+            ) : (
+              <Camera size={48} className="text-text-muted" />
             )}
           </div>
 
           {/* Grade */}
           <div className="text-center">
-            <GradeBadge grade={mockResult.grade} />
-            <p className="text-sm text-text-secondary mt-2">{mockResult.confidence}% {t('confidence')}</p>
+            <GradeBadge grade={scanResult.grade} />
+            <p className="text-sm text-text-secondary mt-2">{Math.round(scanResult.confidence)}% {t('confidence')}</p>
           </div>
 
           {/* Zone bars */}
           <div className="bg-card border border-border rounded-card p-4 medical-shadow space-y-3">
-            <ZoneBar label={t('heel')} score={mockResult.heel} change={mockResult.heel - prevScan.heel} />
-            <ZoneBar label={t('ball')} score={mockResult.ball} change={mockResult.ball - prevScan.ball} />
-            <ZoneBar label={t('arch')} score={mockResult.arch} change={mockResult.arch - prevScan.arch} />
-            <ZoneBar label={t('toe')} score={mockResult.toe} change={mockResult.toe - prevScan.toe} />
+            <ZoneBar label={t('heel')} score={scanResult.zones.heel} change={0} />
+            <ZoneBar label={t('ball')} score={scanResult.zones.ball} change={0} />
+            <ZoneBar label={t('arch')} score={scanResult.zones.arch} change={0} />
+            <ZoneBar label={t('toe')} score={scanResult.zones.toe} change={0} />
           </div>
 
           {/* Probability breakdown */}
@@ -177,13 +190,13 @@ const Scan: React.FC = () => {
             </button>
             {showProbs && (
               <div className="px-4 pb-4 space-y-2 animate-fade-in">
-                {Object.entries(mockResult.probabilities).map(([grade, prob]) => (
+                {Object.entries(scanResult.probabilities).map(([grade, prob]: [string, any]) => (
                   <div key={grade} className="flex items-center gap-2">
                     <span className="text-xs text-text-secondary w-16">{grade}</span>
                     <div className="flex-1 h-2 bg-secondary rounded-full overflow-hidden">
                       <div className="h-full bg-primary rounded-full" style={{ width: `${prob}%` }} />
                     </div>
-                    <span className="text-xs font-medium text-foreground w-10 text-right">{prob}%</span>
+                    <span className="text-xs font-medium text-foreground w-10 text-right">{Math.round(prob)}%</span>
                   </div>
                 ))}
               </div>
@@ -193,12 +206,13 @@ const Scan: React.FC = () => {
           {/* Recommendations */}
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-foreground">{t('recommendations')}</h3>
-            {recs.map((rec, i) => {
-              const [title, ...rest] = rec.split(' — ');
+            {recs.map((rec: any, i: number) => {
+              const title = rec.action || rec;
+              const detail = rec.detail || '';
               return (
-                <div key={i} className={`border-l-4 ${gradeColors[Math.min(mockResult.grade - 1, 3)]} bg-card border border-border rounded-card p-3 medical-shadow`}>
+                <div key={i} className={`border-l-4 ${gradeColors[Math.min(scanResult.grade - 1, 3)]} bg-card border border-border rounded-card p-3 medical-shadow`}>
                   <p className="text-sm font-medium text-foreground">{title}</p>
-                  {rest.length > 0 && <p className="text-xs text-text-secondary mt-0.5">{rest.join(' — ')}</p>}
+                  {detail && <p className="text-xs text-text-secondary mt-0.5">{detail}</p>}
                 </div>
               );
             })}
@@ -206,7 +220,7 @@ const Scan: React.FC = () => {
 
           {/* Actions */}
           <div className="flex gap-3">
-            <button onClick={() => { setStep('camera'); setCapturedImage(null); }} className="flex-1 py-2.5 rounded-lg border border-border text-foreground font-medium flex items-center justify-center gap-2">
+            <button onClick={() => { setStep('camera'); setCapturedImage(null); setScanResult(null); }} className="flex-1 py-2.5 rounded-lg border border-border text-foreground font-medium flex items-center justify-center gap-2">
               <RotateCcw size={14} />{t('retake')}
             </button>
             <button onClick={saveScan} className="flex-1 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold">{t('save_scan')}</button>
@@ -221,3 +235,4 @@ const Scan: React.FC = () => {
 };
 
 export default Scan;
+

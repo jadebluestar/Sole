@@ -313,7 +313,18 @@ This project is provided as-is for research and educational purposes. For clinic
 
 ---
 
-## Disclaimer
+## Model Limitations & Disclaimer
 
-Sole is intended as an early warning and continuous monitoring tool for diabetes patients. It is not a diagnostic device and should not be used for clinical decision-making in isolation. Predictions must be reviewed by qualified healthcare providers. Users are encouraged to consult medical professionals if high-risk indicators are observed.
+The current ML model (trained on a limited dataset) **is not clinically validated** and may produce incorrect or misleading predictions. Known issues include:
+
+- **Over‑sensitivity** to dirt, lighting, or skin texture – may overestimate risk.
+- **Bias** from unbalanced training data (too few healthy foot images).
+- **Not intended for medical diagnosis** – always consult a healthcare professional.
+
+### Future improvements
+- Collect more clean foot images (Grade 1) to balance the dataset.
+- Retrain with better augmentation and cross‑validation.
+- Add a confidence threshold to downgrade uncertain predictions.
+
+**Use this app for educational/demo purposes only. Do not rely on it for actual medical decisions.**
 

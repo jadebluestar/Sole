@@ -8,7 +8,8 @@ interface AuthContextType {
   clinicianPassword: string | null;
   loading: boolean;
   error: string | null;
-  loginAsPatient: (patientId: string) => Promise<void>;
+  // Accept either a plain id string or an object that contains an id
+  loginAsPatient: (patientIdOrObj: string | { id?: string; patient_id?: string }) => Promise<void>;
   loginAsDemo: () => Promise<void>;
   loginAsClinician: (password: string) => void;
   logout: () => void;
@@ -33,11 +34,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loginAsPatient = useCallback(async (patientId: string) => {
+  const loginAsPatient = useCallback(async (patientIdOrObj: string | { id?: string; patient_id?: string }) => {
     setLoading(true);
     setError(null);
     try {
-      const patientData = await PatientAPI.get(patientId);
+      const id = typeof patientIdOrObj === 'string'
+        ? patientIdOrObj
+        : (patientIdOrObj.id || (patientIdOrObj as any).patient_id || 'demo');
+
+      // Ensure we pass a string id to the API client
+      const patientData = await PatientAPI.get(String(id));
       setPatient(patientData);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Login failed';

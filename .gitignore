@@ -93,3 +93,38 @@ out/
 .cache/
 .eslintcache
 .npmrc
+
+# Ignore model files
+*.pth
+*.pt
+*.onnx
+
+.venv
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Model files (large binaries)
+*.pth
+*.pt
+*.onnx
+
+# Database files
+*.db
+*.sqlite
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log

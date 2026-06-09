@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { MessageCircle, Send, X } from 'lucide-react';
 import { useLang } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { DEMO_SCANS, DEMO_CHECKINS, DEMO_BASELINE, DEMO_PATIENT } from '@/lib/mockData';
+import { useChat, usePatientSummary, useScanHistory, useCheckinHistory } from '@/hooks/useData';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -20,27 +20,15 @@ const SoleAssistant: React.FC = () => {
   const { patient } = useAuth();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  const patientId = patient?.id || 'demo';
+  const { data: summary } = usePatientSummary(patientId);
+  const { data: scans = [] } = useScanHistory(patientId, 30);
+  const { data: checkins = [] } = useCheckinHistory(patientId, 30);
+  const { mutate: sendChat, isPending } = useChat();
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
-
-  const generateResponse = (userMsg: string): string => {
-    const lastScan = DEMO_SCANS[DEMO_SCANS.length - 1];
-    const lastCheckin = DEMO_CHECKINS[DEMO_CHECKINS.length - 1];
-    const name = currentPatient?.name?.split(' ')[0] || 'there';
-
-    if (userMsg.toLowerCase().includes('worse') || userMsg.toLowerCase().includes('बिगड़')) {
-      return `${name}, your heel risk has risen from ${DEMO_SCANS[DEMO_SCANS.length - 3].heel} to ${lastScan.heel} over the last 3 scans. I'd recommend reducing standing time and scheduling a check with your doctor this week.`;
-    }
-    if (userMsg.toLowerCase().includes('grade') || userMsg.toLowerCase().includes('ग्रेड')) {
-      return `Your current grade is ${lastScan.grade} (${lastScan.grade_label}). This means there's an elevated risk of deeper tissue involvement. It's important to keep the area clean and avoid prolonged pressure. Please consult your podiatrist for a clinical assessment.`;
-    }
-    if (userMsg.toLowerCase().includes('doctor') || userMsg.toLowerCase().includes('डॉक्टर')) {
-      const urgency = lastScan.overall_risk >= 70 ? 'Yes, I would recommend seeing your doctor within the next few days.' : 'Your risk level is manageable, but a routine check would be good.';
-      return `${urgency} Your overall risk is ${lastScan.overall_risk}/100 and your blood sugar was ${lastCheckin?.blood_sugar || 'not logged'} mg/dL recently.`;
-    }
-    return `${name}, your current risk score is ${lastScan.overall_risk}/100 with your heel being the highest concern at ${lastScan.heel}. Compared to your baseline, your heel is ${lastScan.heel - DEMO_BASELINE.heel_avg}% above normal. Please keep monitoring daily and don't hesitate to reach out to your doctor.`;
-  };
 
   const handleSend = (text?: string) => {
     const msg = text || input.trim();
@@ -52,20 +40,36 @@ const SoleAssistant: React.FC = () => {
     setMessages(prev => [...prev, userMessage]);
     setTyping(true);
 
-    setTimeout(() => {
-      const response = generateResponse(msg);
-      setMessages(prev => [...prev, { role: 'assistant', content: response, timestamp: new Date() }]);
-      setTyping(false);
-    }, 1200);
+    sendChat(msg, {
+      onSuccess: (response) => {
+        setMessages(prev => [...prev, { role: 'assistant', content: response.reply, timestamp: new Date() }]);
+        setTyping(false);
+      },
+      onError: () => {
+        setMessages(prev => [...prev, { 
+          role: 'assistant', 
+          content: t('error_loading') || 'Sorry, I encountered an error. Please try again.', 
+          timestamp: new Date() 
+        }]);
+        setTyping(false);
+      },
+    });
   };
 
   const handleOpen = () => {
     setOpen(true);
-    if (messages.length === 0 && hasProactive) {
+    if (messages.length === 0 && hasProactive && scans.length > 0) {
       setTimeout(() => {
+        const lastScan = scans[scans.length - 1];
+        let greeting = `Hello! I notice your foot health metrics show an overall risk score of ${lastScan.overall_risk}. How can I help?`;
+        
+        if (lastScan.trend_pct > 5) {
+          greeting = `I noticed your heel risk has risen recently. Would you like to know what this could mean?`;
+        }
+        
         setMessages([{
           role: 'assistant',
-          content: `I noticed your heel risk has risen for 3 scans in a row. Would you like to know what this could mean?`,
+          content: greeting,
           timestamp: new Date(),
         }]);
         setHasProactive(false);
@@ -73,8 +77,12 @@ const SoleAssistant: React.FC = () => {
     }
   };
 
-  const currentPatient = patient || DEMO_PATIENT;
-  const suggestions = [t('ask_worse'), t('ask_grade'), t('ask_doctor')];
+  const currentPatient = patient;
+  const suggestions = [
+    t('ask_worse') || 'Is it getting worse?',
+    t('ask_grade') || 'What grade am I?', 
+    t('ask_doctor') || 'Should I see a doctor?'
+  ];
 
   return (
     <>
@@ -148,11 +156,12 @@ const SoleAssistant: React.FC = () => {
               <input
                 value={input}
                 onChange={e => setInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleSend()}
+                onKeyDown={e => e.key === 'Enter' && !isPending && handleSend()}
+                disabled={isPending}
                 placeholder={t('type_message')}
-                className="flex-1 px-3 py-2 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                className="flex-1 px-3 py-2 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
               />
-              <button onClick={() => handleSend()} className="p-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity">
+              <button onClick={() => handleSend()} disabled={isPending} className="p-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50">
                 <Send size={16} />
               </button>
             </div>

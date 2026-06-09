@@ -14,10 +14,20 @@ const Login: React.FC = () => {
   const { t } = useLang();
   const { loginAsDemo, loginAsPatient, loginAsClinician } = useAuth();
 
-  const handlePatientLogin = () => {
+  const handlePatientLogin = async () => {
     if (!name.trim()) { toast.error('Please enter your name'); return; }
-    loginAsPatient({ id: patientId || 'new', name, age: 0, diabetes_type: '', diagnosis_year: 0, baseline_established: false });
-    navigate(patientId ? '/dashboard' : '/onboarding');
+
+    if (patientId && patientId.trim()) {
+      try {
+        await loginAsPatient(patientId.trim());
+        navigate('/dashboard');
+      } catch (err) {
+        toast.error('Login failed');
+      }
+    } else {
+      // No patient ID — send user to onboarding to create a profile
+      navigate('/onboarding');
+    }
   };
 
   const handleClinicianLogin = () => {

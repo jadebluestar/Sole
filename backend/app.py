@@ -38,11 +38,20 @@ db.init_app(app)
 # CORS configuration
 CORS(app, resources={r'/api/*': {'origins': '*'}})
 
-# Pre-load model at startup
+# Pre-load model and seed demo data at startup
 with app.app_context():
+    db.create_all()
+    
     print('Loading ML model...')
     get_model()
     print('Model loaded.')
+    
+    # Seed demo patient if not exists
+    if not Patient.query.get('demo'):
+        print('Seeding demo patient...')
+        from seed import seed_demo_patient
+        seed_demo_patient(db)
+        print('Demo patient seeded.')
 
 
 # ─── Authentication ────────────────────────────────────────────────────────────
@@ -569,29 +578,48 @@ INSTRUCTIONS:
 6. If they ask about non-foot-health topics, gently redirect.
 7. Respond in the same language they used."""
     
-    # Try to use Anthropic API
-    api_key = os.environ.get('ANTHROPIC_API_KEY')
-    if api_key:
+    # Try to use Grok API (xAI)
+    import requests
+    grok_api_key = os.environ.get('GROK_API_KEY')
+    if grok_api_key:
         try:
-            import anthropic
-            client = anthropic.Anthropic(api_key=api_key)
-            response = client.messages.create(
-                model='claude-opus-4-1-20250805',
-                max_tokens=300,
-                system=system_prompt,
-                messages=[{'role': 'user', 'content': message}],
+            headers = {
+                'Authorization': f'Bearer {grok_api_key}',
+                'Content-Type': 'application/json',
+            }
+            payload = {
+                'messages': [
+                    {'role': 'system', 'content': system_prompt},
+                    {'role': 'user', 'content': message},
+                ],
+                'model': 'grok-2-1212',
+                'stream': False,
+                'temperature': 0.7,
+                'max_tokens': 300,
+            }
+            response = requests.post(
+                'https://api.x.ai/v1/chat/completions',
+                headers=headers,
+                json=payload,
+                timeout=10
             )
-            reply = response.content[0].text
             
-            return jsonify({
-                'reply': reply,
-                'timestamp': datetime.utcnow().isoformat(),
-            })
+            if response.status_code == 200:
+                result = response.json()
+                reply = result['choices'][0]['message']['content']
+                
+                return jsonify({
+                    'reply': reply,
+                    'timestamp': datetime.utcnow().isoformat(),
+                })
+            else:
+                print(f'Grok API error: {response.status_code} - {response.text}')
+                # Fall through to demo response
         except Exception as e:
-            print(f'Anthropic API error: {e}')
+            print(f'Grok API error: {e}')
             # Fall through to demo response
     
-    # Demo response (no API key)
+    # Demo response (no API key or API error)
     demo_replies = [
         f"Based on your data, your foot health is stable at the moment. Keep up with daily inspections and monitor for any changes.",
         f"Your most recent scan shows a {scans[0].grade_label if scans else 'low risk'} reading. Continue following your podiatrist's recommendations.",

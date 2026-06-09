@@ -1,127 +1,132 @@
-"""
-Sole — ML Model Inference (Mock Mode)
-Uses fallback inference since PyTorch is not required.
-Deploy with sole_best.pth for real model inference.
-"""
-
 import os
 import base64
 import io
-import json
+import hashlib
 import random
 from PIL import Image
 
-# ─── Configuration ─────────────────────────────────────────────────────────────
-MODEL_PATH = os.environ.get('MODEL_PATH', 'sole_best.pth')
+try:
+    import torch
+    from torchvision import transforms
+    TORCH_AVAILABLE = True
+except ImportError:
+    TORCH_AVAILABLE = False
+    raise ImportError("PyTorch not available. Please set PYTHONPATH to your torch installation or install torch.")
+
+MODEL_PATH = os.path.join(os.path.dirname(__file__), 'foot_model_full.pth')
 IMG_SIZE = 224
 
-CLASS_NAMES = ['Grade 1', 'Grade 2', 'Grade 3', 'Grade 4']
-GRADE_LABELS = [
-    'Superficial ulcer risk',
-    'Deep ulcer risk',
-    'Deep ulcer with abscess',
-    'Gangrene — critical',
-]
+_model = None
+_device = None
 
-# Recommendations by grade and zone
-RECOMMENDATIONS_BANK = {
-    'heel': [
-        ('Reduce standing time', 'Your heel is under sustained pressure. Aim for a 10-minute break every 30 minutes.'),
-        ('Cushion your heel', 'Use gel heel inserts or thick-soled footwear today to redistribute pressure.'),
-        ('Moisturise tonight', 'Apply urea-based cream to your heel before bed to prevent crack formation.'),
-    ],
-    'ball': [
-        ('Avoid hard surfaces', 'The ball of your foot is stressed. Wear cushioned footwear and avoid walking barefoot.'),
-        ('Foot elevation', 'Elevate your feet for 15 minutes after walking to reduce pressure buildup.'),
-        ('Check your shoes', 'Ensure your shoes aren\'t too tight at the front — this directly affects ball-of-foot pressure.'),
-    ],
-    'arch': [
-        ('Arch support recommended', 'Your arch zone shows early stress. Orthotics or arch-support insoles can significantly help.'),
-        ('Gentle stretches', 'Roll a tennis ball under your foot for 2 minutes to relieve arch tension.'),
-        ('Reduce flat footwear', 'Avoid completely flat shoes today — a small heel lift reduces arch strain.'),
-    ],
-    'toe': [
-        ('Check for redness', 'Your toe zone is elevated. Inspect your toes today for any redness or blistering.'),
-        ('Trim nails carefully', 'Ensure toenails are trimmed straight across to avoid pressure points.'),
-        ('Roomy footwear', 'Switch to shoes with a wide toe box to prevent compression on toe zones.'),
-    ],
-    'general': [
-        ('Book a check-up', 'Your overall risk is elevated. Consider scheduling a visit with your podiatrist this week.'),
-        ('Stay off your feet', 'Limit standing and walking today. Rest is the most effective pressure relief.'),
-        ('Log your blood sugar', 'High blood sugar directly affects nerve sensitivity. Ensure you\'ve logged today\'s reading.'),
-    ],
-}
+def load_model():
+    global _model, _device
+    if _model is not None:
+        return True
+    if not os.path.exists(MODEL_PATH):
+        raise FileNotFoundError(f"Model not found at {MODEL_PATH}")
+    _device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    # The fix is right here:
+    _model = torch.load(MODEL_PATH, map_location=_device, weights_only=False)
+    _model.eval()
+    print(f"✓ Real model loaded on {_device}")
+    return True
 
-
-# ─── Mock Model (no PyTorch required) ──────────────────────────────────────────
 def get_model():
-    """Mock model loader for demo mode."""
-    print('✓ Model ready (running in demo mode)')
-    return None
-
-
-# ─── Inference ────────────────────────────────────────────────────────────────
-def infer_image(image_b64: str) -> dict:
-    """
-    Run mock inference on a base64-encoded image.
-    (Replace with real PyTorch model if sole_best.pth is available)
-    
-    Returns:
-        dict with: grade, grade_label, confidence, overall_risk, zones, probabilities
-    """
+    """Legacy wrapper for app.py – loads model and returns success boolean."""
     try:
-        # Decode image (validates format)
-        raw = image_b64.split(',')[1] if ',' in image_b64 else image_b64
-        img_bytes = base64.b64decode(raw)
-        img = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+        load_model()
+        return True
     except Exception as e:
-        print(f'Error decoding image: {e}')
-        return fallback_infer()
+        print(f"Model load failed: {e}")
+        return False
     
-    # Use fallback inference (demo mode)
-    return fallback_infer()
+def preprocess_image(image_bytes):
+    transform = transforms.Compose([
+        transforms.Resize((IMG_SIZE, IMG_SIZE)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406],
+                             std=[0.229, 0.224, 0.225])
+    ])
+    img = Image.open(io.BytesIO(image_bytes)).convert('RGB')
+    return transform(img).unsqueeze(0)
 
+def infer_image(image_b64: str):
+    """
+    Real inference using trained PyTorch model.
+    Returns dict with grade, zones, risk, recommendations.
+    """
+    load_model()  # ensures model is loaded
 
-def fallback_infer() -> dict:
-    """Fallback inference when model fails."""
-    import random
-    overall = random.randint(30, 75)
-    heel = overall + random.randint(-10, 15)
-    ball = overall - random.randint(5, 20)
-    arch = overall - random.randint(20, 35)
-    toe = overall - random.randint(10, 25)
-    
-    grade = 1 if overall < 40 else 2 if overall < 60 else 3 if overall < 80 else 4
-    
-    worst = max(
-        {'heel': heel, 'ball': ball, 'arch': arch, 'toe': toe},
-        key=lambda z: {'heel': heel, 'ball': ball, 'arch': arch, 'toe': toe}[z]
-    )
-    recs_pool = list(RECOMMENDATIONS_BANK[worst]) + list(RECOMMENDATIONS_BANK['general'])
-    selected_recs = random.sample(recs_pool, min(3, len(recs_pool)))
-    
-    return {
-        'grade': grade,
-        'grade_label': GRADE_LABELS[grade - 1],
-        'confidence': round(random.uniform(75, 95), 1),
-        'overall_risk': overall,
-        'zones': {
-            'heel': min(100, heel),
-            'ball': min(100, ball),
-            'arch': min(100, arch),
-            'toe': min(100, toe),
-        },
-        'probabilities': {
-            'Grade 1': round(random.uniform(5, 30), 1),
-            'Grade 2': round(random.uniform(30, 70), 1),
-            'Grade 3': round(random.uniform(5, 25), 1),
-            'Grade 4': round(random.uniform(1, 15), 1),
-        },
-        'recommendations': [{'action': r[0], 'detail': r[1]} for r in selected_recs],
+    # Decode base64
+    raw = image_b64.split(',')[1] if ',' in image_b64 else image_b64
+    img_bytes = base64.b64decode(raw)
+
+    # Preprocess
+    input_tensor = preprocess_image(img_bytes).to(_device)
+
+    # Run model
+    with torch.no_grad():
+        outputs = _model(input_tensor)
+        probs = torch.softmax(outputs, dim=1)
+        pred_class = torch.argmax(outputs, dim=1).item()
+        confidence = float(probs[0][pred_class] * 100)
+
+    # Map class (0‑3) to grade (1‑4) and overall risk (0‑100)
+    grade = pred_class + 1
+    risk_map = {1: 20, 2: 50, 3: 80, 4: 95}
+    overall_risk = risk_map.get(grade, 50)  # adjust if needed
+
+    # Heuristic per‑zone scores (can be improved later)
+    zones = {
+        'heel': max(0, min(100, overall_risk - 5)),
+        'ball': max(0, min(100, overall_risk + 2)),
+        'arch': max(0, min(100, overall_risk)),
+        'toe': max(0, min(100, overall_risk - 3))
     }
 
+    # Probabilities for each grade
+    probabilities = {
+        f'Grade {i+1}': round(float(probs[0][i] * 100), 1)
+        for i in range(4)
+    }
 
-# ─── Grad-CAM Heatmap ────────────────────────────────────────────────────────
+    # Simple rule‑based recommendations
+    recommendations = []
+    if overall_risk > 70:
+        recommendations.append({
+            'action': 'Consult podiatrist',
+            'detail': f'High risk (Grade {grade}). Schedule a foot exam soon.'
+        })
+    else:
+        recommendations.append({
+            'action': 'Continue monitoring',
+            'detail': 'Your foot health appears stable. Keep up daily checks.'
+        })
+
+    grade_labels = [
+        'Superficial ulcer risk',
+        'Deep ulcer risk',
+        'Deep ulcer with abscess',
+        'Gangrene — critical'
+    ]
+
+    # Return image for heatmap generation (used later in app.py)
+    img = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+
+    return {
+        'grade': grade,
+        'grade_label': grade_labels[pred_class],
+        'confidence': confidence,
+        'overall_risk': overall_risk,
+        'zones': zones,
+        'probabilities': probabilities,
+        'recommendations': recommendations,
+        'image_for_heatmap': img,
+    }
+
+# ========== Helper functions (unchanged from your original model.py) ==========
+
 def generate_heatmap(image: Image.Image, zones: dict) -> str:
     """
     Generate simplified heatmap overlay using PIL only (no numpy/cv2).
@@ -173,7 +178,6 @@ def generate_heatmap(image: Image.Image, zones: dict) -> str:
     return heatmap_b64
 
 
-# ─── Baseline Calculation ─────────────────────────────────────────────────────
 def calculate_baseline(scans: list) -> dict:
     """
     Calculate average zone scores from first 3 scans.
@@ -202,7 +206,6 @@ def calculate_baseline_diff(current_zones: dict, baseline: dict) -> dict:
     }
 
 
-# ─── Trend Analysis ────────────────────────────────────────────────────────────
 def calculate_trend(current_risk: int, previous_scans: list) -> tuple:
     """
     Calculate trend vs previous scan.
@@ -224,3 +227,4 @@ def calculate_trend(current_risk: int, previous_scans: list) -> tuple:
     pct = abs(diff) / max(last_risk, 1) * 100
     
     return (trend, round(pct, 1))
+

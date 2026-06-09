@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLang } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { PatientAPI } from '@/lib/api';
 import { toast } from 'sonner';
 
 const Onboarding: React.FC = () => {
@@ -13,17 +14,24 @@ const Onboarding: React.FC = () => {
   const { t } = useLang();
   const { loginAsPatient } = useAuth();
 
-  const handleFinish = () => {
-    loginAsPatient({
-      id: 'new-' + Date.now(),
-      name: formData.name || 'Patient',
-      age: parseInt(formData.age) || 0,
-      diabetes_type: formData.diabetes_type,
-      diagnosis_year: parseInt(formData.diagnosis_year) || 2020,
-      baseline_established: false,
-    });
-    toast.success(t('ready_msg'));
-    navigate('/dashboard');
+  const handleFinish = async () => {
+    try {
+      const newId = 'new-' + Date.now();
+      const created = await PatientAPI.create({
+        patient_id: newId,
+        name: formData.name || 'Patient',
+        age: parseInt(formData.age) || 0,
+        diabetes_type: formData.diabetes_type,
+        diagnosis_year: parseInt(formData.diagnosis_year) || 2020,
+      });
+
+      // created should be the patient object; use its id to load full profile
+      await loginAsPatient((created as any).id || newId);
+      toast.success(t('ready_msg'));
+      navigate('/dashboard');
+    } catch (err) {
+      toast.error('Failed to create profile');
+    }
   };
 
   return (
