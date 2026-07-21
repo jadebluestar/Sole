@@ -183,7 +183,8 @@ class AlertLog(db.Model):
     risk_score_at_trigger = db.Column(db.Integer)
     scan_id = db.Column(db.Integer, db.ForeignKey('scans.id'), nullable=True)
     caregiver_name = db.Column(db.String(100), default='')  # Denormalized for history display
-    
+    email_sent = db.Column(db.Boolean, default=False)  # Whether the caregiver email actually went out
+
     def to_dict(self):
         return {
             'id': self.id,
@@ -193,6 +194,7 @@ class AlertLog(db.Model):
             'risk_score_at_trigger': self.risk_score_at_trigger,
             'scan_id': self.scan_id,
             'caregiver_name': self.caregiver_name,
+            'email_sent': self.email_sent,
         }
 
 
