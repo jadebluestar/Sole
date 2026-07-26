@@ -26,7 +26,15 @@ class Config:
     
     # API Keys
     ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
-    
+
+    # Caregiver alert emails (Gmail SMTP — SMTP_PASSWORD must be a Google
+    # Account "App Password", not the regular account password)
+    SMTP_HOST = os.environ.get('SMTP_HOST', 'smtp.gmail.com')
+    SMTP_PORT = int(os.environ.get('SMTP_PORT', 587))
+    SMTP_USERNAME = os.environ.get('SMTP_USERNAME', '')
+    SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD', '')
+    SMTP_FROM_EMAIL = os.environ.get('SMTP_FROM_EMAIL', SMTP_USERNAME)
+
     # Security
     CLINICIAN_PASSWORD = os.environ.get('CLINICIAN_PASSWORD', 'sole2026')
     

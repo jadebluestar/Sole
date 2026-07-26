@@ -17,6 +17,7 @@ from model import (
     infer_image, generate_heatmap, calculate_baseline,
     calculate_baseline_diff, calculate_trend, get_model
 )
+from notifications import send_caregiver_alert_email
 
 # ─── Application Setup ─────────────────────────────────────────────────────────
 app = Flask(__name__)
@@ -41,7 +42,19 @@ CORS(app, resources={r'/api/*': {'origins': '*'}})
 # Pre-load model and seed demo data at startup
 with app.app_context():
     db.create_all()
-    
+
+    # db.create_all() only creates tables that don't exist yet — it won't add
+    # new columns to a table that's already there. Patch email_sent in for
+    # anyone with a pre-existing local sole.db from before caregiver alert
+    # emails existed.
+    from sqlalchemy import inspect, text
+    existing_columns = [col['name'] for col in inspect(db.engine).get_columns('alerts')]
+    if 'email_sent' not in existing_columns:
+        with db.engine.connect() as conn:
+            conn.execute(text('ALTER TABLE alerts ADD COLUMN email_sent BOOLEAN DEFAULT 0'))
+            conn.commit()
+        print('Migrated alerts table: added email_sent column')
+
     print('Loading ML model...')
     get_model()
     print('Model loaded.')
@@ -180,13 +193,15 @@ def scan_upload():
     caregivers = Caregiver.query.filter_by(patient_id=patient_id, alerts_enabled=True).all()
     for cg in caregivers:
         if overall_risk >= cg.alert_threshold:
+            trigger_reason = f'Risk score {overall_risk} exceeded threshold {cg.alert_threshold}'
             alert = AlertLog(
                 patient_id=patient_id,
                 caregiver_id=cg.id,
-                trigger_reason=f'Risk score {overall_risk} exceeded threshold {cg.alert_threshold}',
+                trigger_reason=trigger_reason,
                 risk_score_at_trigger=overall_risk,
                 scan_id=scan.id,
                 caregiver_name=cg.name,
+                email_sent=send_caregiver_alert_email(cg, trigger_reason, overall_risk, patient_id),
             )
             cg.last_alerted = datetime.utcnow()
             db.session.add(alert)
@@ -199,13 +214,15 @@ def scan_upload():
             overall_risk > last_three[2].overall_risk):
             
             for cg in caregivers:
+                trigger_reason = 'Risk score rising for 3 consecutive scans'
                 alert = AlertLog(
                     patient_id=patient_id,
                     caregiver_id=cg.id,
-                    trigger_reason='Risk score rising for 3 consecutive scans',
+                    trigger_reason=trigger_reason,
                     risk_score_at_trigger=overall_risk,
                     scan_id=scan.id,
                     caregiver_name=cg.name,
+                    email_sent=send_caregiver_alert_email(cg, trigger_reason, overall_risk, patient_id),
                 )
                 db.session.add(alert)
     
