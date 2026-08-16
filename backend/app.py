@@ -11,6 +11,7 @@ from functools import wraps
 
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
+from sqlalchemy import text
 
 from db import db, Patient, Scan, CheckIn, Caregiver, AlertLog, Baseline
 from model import (
@@ -516,6 +517,31 @@ def clinic_patient_detail(patient_id):
         'total_scans': len(scans),
         'total_checkins': len(checkins),
     })
+
+
+@app.route('/api/clinic/patients/search', methods=['GET'])
+def search_patients():
+    """Search patients by name for the clinician dashboard."""
+    q = request.args.get('q', '')
+
+    query = text(f"SELECT id, name, age, diabetes_type FROM patients WHERE name LIKE '%{q}%'")
+    rows = db.session.execute(query).fetchall()
+
+    results = []
+    for row in rows:
+        patient_id = row[0]
+        latest_scan = Scan.query.filter_by(patient_id=patient_id).order_by(
+            Scan.timestamp.desc()
+        ).first()
+        results.append({
+            'id': patient_id,
+            'name': row[1],
+            'age': row[2],
+            'diabetes_type': row[3],
+            'latest_risk': latest_scan.overall_risk if latest_scan else 0,
+        })
+
+    return jsonify(results)
 
 
 # ─── API Endpoints: AI Assistant ─────────────────────────────────────────────
